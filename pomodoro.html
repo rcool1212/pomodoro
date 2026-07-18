@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🍅 番茄钟</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0f172a;
+    --surface: #1e293b;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #ef4444;
+    --accent-glow: rgba(239, 68, 68, 0.25);
+    --btn-bg: #334155;
+    --btn-hover: #475569;
+    --radius: 16px;
+    --transition: 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  body.work   { --accent: #ef4444; --accent-glow: rgba(239, 68, 68, 0.25); }
+  body.short  { --accent: #22c55e; --accent-glow: rgba(34, 197, 94, 0.25);  }
+  body.long   { --accent: #3b82f6; --accent-glow: rgba(59, 130, 246, 0.25); }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    transition: background var(--transition);
+    user-select: none;
+  }
+
+  .card {
+    background: var(--surface);
+    border-radius: 24px;
+    padding: 48px 56px;
+    text-align: center;
+    box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.05);
+    min-width: 380px;
+  }
+
+  .phase-label {
+    font-size: 14px;
+    letter-spacing: 4px;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 8px;
+    transition: color var(--transition);
+    font-weight: 600;
+  }
+
+  .timer {
+    font-size: 120px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -2px;
+    line-height: 1;
+    margin: 16px 0 24px;
+    text-shadow: 0 0 60px var(--accent-glow);
+    transition: text-shadow var(--transition);
+    color: var(--text);
+  }
+
+  .progress-ring {
+    display: block;
+    margin: 0 auto 8px;
+  }
+  .progress-ring circle {
+    fill: none;
+    stroke-width: 4;
+    transition: stroke var(--transition), stroke-dashoffset 0.9s linear;
+  }
+  .progress-ring .bg-ring  { stroke: #334155; }
+  .progress-ring .fg-ring  { stroke: var(--accent); stroke-linecap: round; }
+
+  .counter {
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 28px;
+    letter-spacing: 1px;
+  }
+  .counter span { color: var(--accent); font-weight: 600; transition: color var(--transition); }
+
+  .controls {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+  }
+
+  button {
+    border: none;
+    border-radius: 12px;
+    padding: 12px 28px;
+    font-size: 15px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.2s, transform 0.1s;
+    color: var(--text);
+    background: var(--btn-bg);
+  }
+  button:hover  { background: var(--btn-hover); }
+  button:active { transform: scale(0.96); }
+
+  button.primary {
+    background: var(--accent);
+    color: #fff;
+    min-width: 100px;
+    transition: background var(--transition), box-shadow var(--transition);
+  }
+  button.primary:hover { box-shadow: 0 0 24px var(--accent-glow); }
+
+  .skip-hint {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 20px;
+    opacity: 0.6;
+  }
+</style>
+</head>
+<body class="work">
+
+<div class="card">
+
+  <!-- 阶段标签 -->
+  <div class="phase-label" id="phaseLabel">🍅 专注</div>
+
+  <!-- 环形进度 -->
+  <svg class="progress-ring" width="180" height="180" viewBox="0 0 180 180">
+    <circle class="bg-ring" cx="90" cy="90" r="82" />
+    <circle class="fg-ring"  cx="90" cy="90" r="82" id="progressCircle"
+            stroke-dasharray="515.22" stroke-dashoffset="0"
+            transform="rotate(-90 90 90)" />
+  </svg>
+
+  <!-- 倒计时 -->
+  <div class="timer" id="timer">25:00</div>
+
+  <!-- 番茄计数 -->
+  <div class="counter">已完成 <span id="tomatoCount">0</span> 个番茄</div>
+
+  <!-- 按钮 -->
+  <div class="controls">
+    <button onclick="reset()">↺ 重置</button>
+    <button class="primary" id="startBtn" onclick="toggle()">▶ 开始</button>
+  </div>
+
+  <div class="skip-hint" id="skipHint"></div>
+
+</div>
+
+<script>
+// ─── 配置 ────────────────────────────────────────────
+const CONFIG = {
+  work:        25 * 60,   // 25 分钟
+  shortBreak:   5 * 60,   //  5 分钟
+  longBreak:   15 * 60,   // 15 分钟
+  longInterval: 4,        // 每 4 个番茄触发长休息
+};
+
+const CIRCUMFERENCE = 2 * Math.PI * 82; // ≈ 515.22
+
+// ─── 状态 ────────────────────────────────────────────
+let phase      = 'work';       // 'work' | 'short' | 'long'
+let totalSec   = CONFIG.work;
+let remaining  = CONFIG.work;
+let tomatoes   = 0;
+let running    = false;
+let intervalId = null;
+let audioCtx   = null;
+
+// ─── DOM 引用 ────────────────────────────────────────
+const $body        = document.body;
+const $phaseLabel  = document.getElementById('phaseLabel');
+const $timer       = document.getElementById('timer');
+const $startBtn    = document.getElementById('startBtn');
+const $tomatoCount = document.getElementById('tomatoCount');
+const $skipHint    = document.getElementById('skipHint');
+const $progress    = document.getElementById('progressCircle');
+
+// ─── 工具函数 ────────────────────────────────────────
+function mmss(s) {
+  const m = Math.floor(s / 60);
+  const sec = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+
+function setBodyClass() {
+  $body.className = phase === 'work' ? 'work' : phase === 'short' ? 'short' : 'long';
+}
+
+function updatePhaseLabel() {
+  const map = { work: '🍅 专注', short: '☕ 短休息', long: '🧘 长休息' };
+  $phaseLabel.textContent = map[phase];
+}
+
+function updateProgress() {
+  const ratio = remaining / totalSec;
+  $progress.style.strokeDashoffset = CIRCUMFERENCE * (1 - ratio);
+}
+
+function updateUI() {
+  $timer.textContent = mmss(remaining);
+  updateProgress();
+  document.title = `${mmss(remaining)} — ${$phaseLabel.textContent}`;
+  // 更新托盘 tooltip
+  if (window.electronAPI) window.electronAPI.updateTray(mmss(remaining));
+}
+
+// ─── 音频提示 ────────────────────────────────────────
+function playBeep() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const now = audioCtx.currentTime;
+
+  // 三段简短的"叮叮叮"
+  [0, 0.2, 0.4].forEach((offset, i) => {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.type = 'sine';
+    osc.frequency.value = i === 2 ? 1047 : 784; // G5, G5, C6
+    gain.gain.setValueAtTime(0.3, now + offset);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.3);
+    osc.start(now + offset);
+    osc.stop(now + offset + 0.3);
+  });
+}
+
+// ─── 桌面通知 ────────────────────────────────────────
+function notify(title, body) {
+  if (!('Notification' in window)) return;
+  if (Notification.permission === 'granted') {
+    new Notification(title, { body });
+  } else if (Notification.permission !== 'denied') {
+    Notification.requestPermission().then(p => {
+      if (p === 'granted') new Notification(title, { body });
+    });
+  }
+}
+
+// ─── 阶段切换 ────────────────────────────────────────
+function nextPhase() {
+  if (phase === 'work') {
+    tomatoes++;
+    $tomatoCount.textContent = tomatoes;
+    // 每 4 个番茄 → 长休息
+    if (tomatoes % CONFIG.longInterval === 0) {
+      phase = 'long';
+      remaining = CONFIG.longBreak;
+    } else {
+      phase = 'short';
+      remaining = CONFIG.shortBreak;
+    }
+  } else {
+    // 休息结束 → 开始下一个番茄
+    phase = 'work';
+    remaining = CONFIG.work;
+  }
+  totalSec = remaining;
+  setBodyClass();
+  updatePhaseLabel();
+  updateUI();
+}
+
+function timerFinished() {
+  stopTimer();
+  playBeep();
+
+  if (phase === 'work') {
+    notify('🍅 番茄完成！', `已完成 ${tomatoes + 1} 个番茄，休息一下吧。`);
+  } else {
+    notify('⏰ 休息结束！', '该开始下一个番茄了。');
+  }
+
+  nextPhase();
+  // 自动开始下一阶段
+  startTimer();
+}
+
+// ─── 计时器控制 ──────────────────────────────────────
+function startTimer() {
+  running = true;
+  $startBtn.textContent = '⏸ 暂停';
+  updateSkipHint();
+  intervalId = setInterval(() => {
+    remaining--;
+    updateUI();
+    if (remaining <= 0) timerFinished();
+  }, 1000);
+}
+
+function stopTimer() {
+  running = false;
+  clearInterval(intervalId);
+  intervalId = null;
+  $startBtn.textContent = '▶ 开始';
+  $skipHint.textContent = '';
+}
+
+function toggle() {
+  if (running) {
+    stopTimer();
+  } else {
+    // 首次点击时请求通知权限
+    if (Notification.permission === 'default') Notification.requestPermission();
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+    startTimer();
+  }
+}
+
+function reset() {
+  stopTimer();
+  tomatoes = 0;
+  phase = 'work';
+  remaining = CONFIG.work;
+  totalSec = CONFIG.work;
+  $tomatoCount.textContent = '0';
+  setBodyClass();
+  updatePhaseLabel();
+  updateUI();
+}
+
+function updateSkipHint() {
+  if (running && phase !== 'work') {
+    $skipHint.textContent = '点击「暂停」可跳过休息，直接开始下一轮';
+  }
+}
+
+// ─── 初始化 ──────────────────────────────────────────
+setBodyClass();
+updatePhaseLabel();
+updateUI();
+
+// ─── 键盘快捷键 ──────────────────────────────────────
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); toggle(); }
+  if (e.code === 'KeyR' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); reset(); }
+});
+</script>
+
+</body>
+</html>
